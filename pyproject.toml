@@ -1,0 +1,9 @@
+[project]
+name = 'promptdiff-cli'
+version = '0.1.0'
+description = 'Line diff for prompt revisions with removed-constraint checks.'
+authors = [{ name = 'rustunochka-malunochka' }]
+requires-python = '>=3.10'
+
+[project.scripts]
+promptdiff = 'promptdiff:main'

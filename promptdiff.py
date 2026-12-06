@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
 import difflib
+import json
 import re
+import sys
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
 CONSTRAINT_PATTERN = re.compile(
     r'\b(?:must|should|never|always|only|required|require|ensure|'
@@ -152,3 +156,70 @@ def result_dict(result: DiffResult) -> dict[str, object]:
         'summary': asdict(result.summary),
         'changes': [asdict(change) for change in result.changes],
     }
+
+
+def format_human(result: DiffResult) -> str:
+    '''Render a compact review-friendly text report.'''
+    output: list[str] = []
+    for change in result.changes:
+        marker = {'added': '+', 'removed': '-', 'changed': '~'}.get(change.kind, '?')
+        flag = ' !' if change.constraint_removed else ''
+        if change.kind == 'added':
+            output.append(f'{marker} {change.new_number}: {change.new_line}{flag}')
+        elif change.kind == 'removed':
+            output.append(f'{marker} {change.old_number}: {change.old_line}{flag}')
+        else:
+            output.append(
+                f'{marker} {change.old_number}->{change.new_number}: '
+                f'{change.old_line} -> {change.new_line}{flag}'
+            )
+    summary = result.summary
+    output.append(
+        'summary: '
+        f'+{summary.added} -{summary.removed} ~{summary.changed} '
+        f'constraints-removed={summary.removed_constraints}'
+    )
+    return '\n'.join(output)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog='promptdiff',
+        description='Compare two prompt revisions and flag removed constraints.',
+    )
+    parser.add_argument('old', type=Path, help='path to the older prompt')
+    parser.add_argument('new', type=Path, help='path to the newer prompt')
+    parser.add_argument('--json', action='store_true', help='emit JSON instead of text')
+    parser.add_argument(
+        '--fail-on-removed-constraint',
+        action='store_true',
+        help='exit 1 when at least one constraint disappears',
+    )
+    return parser
+
+
+def _read_prompt(path: Path) -> str:
+    return path.read_text(encoding='utf-8')
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        old_text = _read_prompt(args.old)
+        new_text = _read_prompt(args.new)
+    except OSError as exc:
+        print(f'promptdiff: {exc}', file=sys.stderr)
+        return 2
+    result = diff_prompt(old_text, new_text)
+    if args.json:
+        print(json.dumps(result_dict(result), indent=2, sort_keys=True))
+    else:
+        print(format_human(result))
+    if args.fail_on_removed_constraint and result.summary.removed_constraints:
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
